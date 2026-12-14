@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0f1419">
+<link rel="manifest" href="manifest.json">
+<title>Ultimate Multi-Model Weather</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #0f1419; --panel: rgba(20,24,30,0.95); --text: #e8eaed; --muted: #9aa0a6; --accent: #4a90e2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #000; color: var(--text); height: 100vh; overflow: hidden; }
+  #map { height: 100vh; width: 100%; background: #1a1a1a; }
+
+  .radar-scale {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000;
+    background: rgba(0,0,0,0.8); padding: 6px 14px; border-radius: 20px; font-size: 12px;
+    display: flex; align-items: center; gap: 8px; backdrop-filter: blur(6px);
+  }
+  .scale-bar {
+    width: 160px; height: 8px; border-radius: 4px;
+    background: linear-gradient(to right, #00aaff, #00ff00, #ffff00, #ff8800, #ff0000, #ff00ff);
+  }
+  .radar-time { font-weight: 500; min-width: 50px; text-align: right; }
+
+  .radar-scrubber {
+    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 999;
+    width: 70%; max-width: 500px; background: rgba(0,0,0,0.75); padding: 8px 12px; border-radius: 20px;
+    display: none; backdrop-filter: blur(6px);
+  }
+  .radar-scrubber.open { display: block; }
+  .radar-scrubber input[type="range"] { width: 100%; }
+
+  .toolbar {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 1000;
+    display: flex; gap: 10px; background: rgba(25,25,25,0.92); padding: 10px 16px; border-radius: 30px;
+    backdrop-filter: blur(10px); box-shadow: 0 4px 24px rgba(0,0,0,0.6);
+  }
+  .tool-btn {
+    width: 48px; height: 48px; border-radius: 50%; border: none; background: #2c2c2c; color: white;
+    font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: background 0.2s;
+  }
+  .tool-btn:hover, .tool-btn.active { background: #444; }
+  .tool-btn.play { background: var(--accent); }
+  .tool-btn.play:hover { background: #3a7bc8; }
+
+  .forecast-panel {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 950; background: var(--panel);
+    border-radius: 0 0 20px 20px; max-height: 0; overflow: hidden; transition: max-height 0.35s ease;
+    backdrop-filter: blur(12px);
+  }
+  .forecast-panel.open { max-height: 75vh; overflow-y: auto; }
+  .forecast-header {
+    padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid #333; cursor: pointer; font-weight: 500;
+  }
+  .forecast-body { padding: 16px 18px 24px; }
+  .current-main { display: flex; align-items: center; gap: 18px; margin-bottom: 14px; }
+  .big-temp { font-size: 52px; font-weight: 200; }
+  .location-name { font-size: 18px; font-weight: 500; }
+  .tabs { display: flex; gap: 8px; margin: 14px 0; flex-wrap: wrap; }
+  .tab { padding: 7px 16px; border-radius: 18px; background: #2a2a2a; cursor: pointer; font-size: 13px; }
+  .tab.active { background: var(--accent); color: white; }
+  .scroll { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; }
+  .hourly-card { background: #252525; border-radius: 12px; padding: 10px 8px; min-width: 64px; text-align: center; font-size: 12px; position: relative; }
+  .hourly-card .icon { font-size: 22px; margin: 4px 0; }
+  .hourly-card .precip-bar { height: 3px; background: #7dd3fc; border-radius: 2px; margin-top: 4px; width: 100%; }
+  .daily-list { display: flex; flex-direction: column; gap: 6px; }
+  .daily-row { display: flex; align-items: center; justify-content: space-between; background: #252525; border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .search-row { display: flex; gap: 8px; margin-bottom: 12px; }
+  .search-row input { flex: 1; padding: 12px; border-radius: 10px; border: none; background: #2a2a2a; color: white; font-size: 15px; }
+  .search-row button { padding: 12px 18px; border-radius: 10px; border: none; background: var(--accent); color: white; cursor: pointer; font-weight: 500; }
+  .details { color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .confidence { font-size: 11px; padding: 3px 8px; border-radius: 10px; background: #2a2a2a; margin-left: 8px; }
+  .layers-panel {
+    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 1001;
+    background: rgba(25,25,25,0.95); border-radius: 16px; padding: 16px; width: 300px;
+    display: none; backdrop-filter: blur(10px); box-shadow: 0 8px 32px rgba(0,0,0,0.7);
+  }
+  .layers-panel.open { display: block; }
+  .layers-panel h3 { margin-bottom: 12px; font-size: 15px; }
+  .layers-panel label { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; cursor: pointer; }
+  .layers-panel select, .layers-panel input[type="range"] { width: 100%; margin-top: 4px; padding: 6px; border-radius: 6px; border: none; background: #2a2a2a; color: white; }
+  .share-toast { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); background: #166534; color: white; padding: 8px 16px; border-radius: 20px; font-size: 13px; display: none; z-index: 1002; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="radar-scale">
+  <span>Light</span>
+  <div class="scale-bar"></div>
+  <span>Heavy</span>
+  <span class="radar-time" id="radarTime">—</span>
+</div>
+
+<div class="radar-scrubber" id="radarScrubber">
+  <input type="range" id="radarSlider" min="0" max="0" value="0">
+</div>
+
+<div class="toolbar">
+  <button class="tool-btn" id="locBtn" title="My Location (L)"><i class="fas fa-crosshairs"></i></button>
+  <button class="tool-btn" id="searchToggle" title="Search"><i class="fas fa-search"></i></button>
+  <button class="tool-btn" id="layersBtn" title="Layers"><i class="fas fa-layer-group"></i></button>
+  <button class="tool-btn play" id="playBtn" title="Play/Pause (Space)"><i class="fas fa-play"></i></button>
+  <button class="tool-btn" id="forecastBtn" title="Forecast (F)"><i class="fas fa-chart-line"></i></button>
+  <button class="tool-btn" id="unitBtn" title="Units">°C</button>
+  <button class="tool-btn" id="shareBtn" title="Share"><i class="fas fa-share-alt"></i></button>
+</div>
+
+<div class="layers-panel" id="layersPanel">
+  <h3>Layers & Settings</h3>
+  <label><input type="checkbox" id="radarToggle" checked> Precipitation Radar</label>
+  <div style="margin-top:10px; font-size:13px; color:#9aa0a6;">Radar Color Scheme</div>
+  <select id="radarScheme">
+    <option value="2/1_1">Classic (Rainbow)</option>
+    <option value="1/1_1">Universal Blue</option>
+    <option value="4/1_1">TITAN</option>
+    <option value="6/1_1">The Weather Channel</option>
+  </select>
+  <div style="margin-top:10px; font-size:13px; color:#9aa0a6;">Radar Opacity</div>
+  <input type="range" id="radarOpacity" min="0.2" max="1" step="0.05" value="0.75">
+  <label style="margin-top:14px;"><input type="checkbox" id="precipToggle"> Forecast Precip Overlay (next 3h)</label>
+  <div id="precipControls" style="display:none; margin-top:8px;">
+    <div style="font-size:13px; color:#9aa0a6;">Hours ahead</div>
+    <select id="precipHours">
+      <option value="1">1 hour</option>
+      <option value="2">2 hours</option>
+      <option value="3" selected>3 hours</option>
+      <option value="6">6 hours</option>
+    </select>
+    <button id="refreshPrecip" style="margin-top:8px; width:100%; padding:8px; border-radius:8px; border:none; background:#4a90e2; color:white; cursor:pointer;">Update Overlay</button>
+  </div>
+  <label style="margin-top:14px;"><input type="checkbox" id="pinToggle" checked> Location Pin</label>
+  <div style="margin-top:14px; font-size:13px; color:#9aa0a6;">Map Style</div>
+  <select id="mapStyle">
+    <option value="dark_all">Dark</option>
+    <option value="light_all">Light</option>
+    <option value="voyager">Voyager</option>
+    <option value="rastertiles/voyager_nolabels">Voyager No Labels</option>
+  </select>
+</div>
+
+<div class="forecast-panel" id="forecastPanel">
+  <div class="forecast-header" id="forecastHeader">
+    <span id="panelTitle">Forecast</span>
+    <span>▼</span>
+  </div>
+  <div class="forecast-body">
+    <div class="search-row" id="searchRow" style="display:none;">
+      <input type="text" id="cityInput" placeholder="Search city, town, or place..." />
+      <button id="searchBtn">Go</button>
+    </div>
+    <div style="display:flex; gap:8px; margin-bottom:12px;">
+      <button id="saveBtn" style="flex:1; padding:10px; border-radius:10px; border:none; background:#333; color:white; cursor:pointer; font-size:14px;"><i class="fas fa-bookmark"></i> Save</button>
+      <button id="savedBtn" style="flex:1; padding:10px; border-radius:10px; border:none; background:#333; color:white; cursor:pointer; font-size:14px;"><i class="fas fa-star"></i> Saved</button>
+    </div>
+    <div id="savedList" style="display:none; margin-bottom:14px;"></div>
+    <div class="current-main">
+      <div class="big-temp" id="tempDisplay">—</div>
+      <div>
+        <div class="location-name" id="locationName">Loading...</div>
+        <div id="descDisplay"></div>
+        <div class="details" id="detailsDisplay"></div>
+      </div>
+    </div>
+    <div class="tabs">
+      <div class="tab active" data-tab="hourly">Hourly</div>
+      <div class="tab" data-tab="daily">Daily</div>
+      <div class="tab" data-tab="models">Models</div>
+      <div class="tab" data-tab="air">Air</div>
+    </div>
+    <div id="tabContent"></div>
+  </div>
+</div>
+
+<div class="share-toast" id="shareToast">Link copied!</div>
+
+<script>
+const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([40.71, -74], 5);
+
+map.createPane('pinPane');
+map.getPane('pinPane').style.zIndex = 650;
+
+let baseLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=cb1_5prj_1_eb6806722d8a3ab6f41b991d', {
+  attribution: '&copy; OpenStreetMap &copy; CARTO',
+  subdomains: 'abcd',
+  maxZoom: 20
+}).addTo(map);
+
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+let marker = null;
+let accuracyCircle = null;
+let radarLayer = null;
+let radarFrames = [];
+let currentFrame = 0;
+let animating = false;
+let animInterval = null;
+let useF = localStorage.getItem('useF') === 'true';
+let currentLat = 40.71, currentLon = -74;
+let weatherCache = null;
+let panelOpen = false;
+let layersOpen = false;
+let radarOpacity = 0.75;
+let radarScheme = '2/1_1';
+let autoRefreshInterval = null;
+
+const tempDisplay = document.getElementById('tempDisplay');
+const descDisplay = document.getElementById('descDisplay');
+const detailsDisplay = document.getElementById('detailsDisplay');
+const locationName = document.getElementById('locationName');
+const tabContent = document.getElementById('tabContent');
+const tabs = document.querySelectorAll('.tab');
+const radarToggle = document.getElementById('radarToggle');
+const radarOpacitySlider = document.getElementById('radarOpacity');
+const radarSchemeSelect = document.getElementById('radarScheme');
+const radarTime = document.getElementById('radarTime');
+const radarSlider = document.getElementById('radarSlider');
+const radarScrubber = document.getElementById('radarScrubber');
+const playBtn = document.getElementById('playBtn');
+const unitBtn = document.getElementById('unitBtn');
+const forecastPanel = document.getElementById('forecastPanel');
+const forecastBtn = document.getElementById('forecastBtn');
+const searchToggle = document.getElementById('searchToggle');
+const searchRow = document.getElementById('searchRow');
+const layersBtn = document.getElementById('layersBtn');
+const layersPanel = document.getElementById('layersPanel');
+const pinToggle = document.getElementById('pinToggle');
+const mapStyleSelect = document.getElementById('mapStyle');
+const shareBtn = document.getElementById('shareBtn');
+const shareToast = document.getElementById('shareToast');
+
+if (useF) unitBtn.textContent = '°F';
+
+const codes = {
+  0: "☀️", 1: "🌤️", 2: "⛅", 3: "☁️",
+  45: "🌫️", 48: "🌫️", 51: "🌦️", 61: "🌧️", 63: "🌧️",
+  71: "❄️", 80: "🌦️", 95: "⛈️"
+};
+
+async function loadRadar() {
+  try {
+    const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+    if (!res.ok) throw new Error('API error');
+    const data = await res.json();
+    radarFrames = data.radar?.past || [];
+    if (radarFrames.length) {
+      currentFrame = radarFrames.length - 1;
+      radarSlider.max = radarFrames.length - 1;
+      radarSlider.value = currentFrame;
+      updateRadar();
+      radarScrubber.classList.add('open');
+    }
+  } catch (e) {
+    console.error('Radar load failed:', e);
+    radarTime.textContent = 'Radar offline';
+  }
+}
+
+function updateRadar() {
+  if (radarLayer) {
+    map.removeLayer(radarLayer);
+    radarLayer = null;
+  }
+  if (!radarToggle.checked || !radarFrames.length) return;
+  const frame = radarFrames[currentFrame];
+  if (!frame || !frame.path) return;
+  const url = `https://tilecache.rainviewer.com${frame.path}/256/{z}/{x}/{y}/${radarScheme}.png`;
+  radarLayer = L.tileLayer(url, {
+    opacity: radarOpacity,
+    maxZoom: 18,
+    maxNativeZoom: 7,
+    attribution: 'RainViewer',
+    pane: 'overlayPane'
+  }).addTo(map);
+  radarTime.textContent = new Date(frame.time * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  radarSlider.value = currentFrame;
+  if (marker) marker.bringToFront();
+}
+
+radarToggle.onchange = () => { updateRadar(); };
+radarOpacitySlider.oninput = () => {
+  radarOpacity = parseFloat(radarOpacitySlider.value);
+  if (radarLayer) radarLayer.setOpacity(radarOpacity);
+};
+radarSchemeSelect.onchange = () => {
+  radarScheme = radarSchemeSelect.value;
+  updateRadar();
+};
+radarSlider.oninput = () => {
+  currentFrame = parseInt(radarSlider.value);
+  updateRadar();
+  if (animating) { clearInterval(animInterval); animating = false; playBtn.innerHTML = '<i class="fas fa-play"></i>'; }
+};
+
+playBtn.onclick = () => {
+  if (animating) {
+    clearInterval(animInterval);
+    animating = false;
+    playBtn.innerHTML = '<i class="fas fa-play"></i>';
+  } else if (radarFrames.length) {
+    animating = true;
+    playBtn.innerHTML = '<i class="fas fa-pause"></i>';
+    animInterval = setInterval(() => {
+      currentFrame = (currentFrame + 1) % radarFrames.length;
+      updateRadar();
+    }, 500);
+  }
+};
+
+mapStyleSelect.onchange = () => {
+  const style = mapStyleSelect.value;
+  map.removeLayer(baseLayer);
+  baseLayer = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png?key=cb1_5prj_1_eb6806722d8a3ab6f41b991d`, {
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    subdomains: 'abcd',
+    maxZoom: 20
+  }).addTo(map);
+  if (radarLayer) radarLayer.bringToFront();
+  if (marker) marker.bringToFront();
+};
+
+// --- Forecast Precipitation Overlay ---
+let precipLayerGroup = L.layerGroup().addTo(map);
+let precipEnabled = false;
+
+const precipToggle = document.getElementById('precipToggle');
+const precipControls = document.getElementById('precipControls');
+const precipHours = document.getElementById('precipHours');
+const refreshPrecipBtn = document.getElementById('refreshPrecip');
+
+precipToggle.onchange = () => {
+  precipEnabled = precipToggle.checked;
+  precipControls.style.display = precipEnabled ? 'block' : 'none';
+  if (precipEnabled) updatePrecipOverlay();
+  else precipLayerGroup.clearLayers();
+};
+
+refreshPrecipBtn.onclick = updatePrecipOverlay;
+precipHours.onchange = () => { if (precipEnabled) updatePrecipOverlay(); };
+
+async function updatePrecipOverlay() {
+  if (!precipEnabled || !currentLat || !currentLon) return;
+  precipLayerGroup.clearLayers();
+  const hours = parseInt(precipHours.value) || 3;
+  const bounds = map.getBounds();
+  const center = map.getCenter();
+  const latStep = (bounds.getNorth() - bounds.getSouth()) / 6;
+  const lonStep = (bounds.getEast() - bounds.getWest()) / 6;
+
+  const points = [];
+  for (let i = -3; i <= 3; i++) {
+    for (let j = -3; j <= 3; j++) {
+      points.push({
+        lat: center.lat + i * latStep,
+        lon: center.lng + j * lonStep
+      });
+    }
+  }
+
+  // Fetch precip for a subset of points (limit to avoid rate limits)
+  const samplePoints = points.filter((_, idx) => idx % 2 === 0).slice(0, 16);
+  const fetches = samplePoints.map(p =>
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&hourly=precipitation_probability,precipitation&forecast_hours=${hours+1}&timezone=auto`)
+      .then(r => r.ok ? r.json() : null)
+      .catch(() => null)
+  );
+
+  const results = await Promise.all(fetches);
+  results.forEach((data, idx) => {
+    if (!data?.hourly) return;
+    const probs = data.hourly.precipitation_probability || [];
+    const amounts = data.hourly.precipitation || [];
+    const maxProb = Math.max(...probs.slice(0, hours), 0);
+    const maxAmount = Math.max(...amounts.slice(0, hours), 0);
+    if (maxProb < 20 && maxAmount < 0.1) return;
+
+    const intensity = Math.min(1, (maxProb / 100) * 0.7 + (maxAmount > 1 ? 0.3 : maxAmount * 0.2));
+    const color = intensity > 0.6 ? '#ff4444' : intensity > 0.3 ? '#ffaa00' : '#44aaff';
+    const radius = 8000 + intensity * 12000;
+
+    L.circle([samplePoints[idx].lat, samplePoints[idx].lon], {
+      radius: radius,
+      color: color,
+      fillColor: color,
+      fillOpacity: 0.25 + intensity * 0.3,
+      weight: 1,
+      pane: 'overlayPane'
+    }).addTo(precipLayerGroup);
+  });
+}
+
+map.on('moveend', () => { if (precipEnabled) updatePrecipOverlay(); });
+
+async function fetchMulti(lat, lon) {
+  const models = ['best_match','ecmwf_ifs','gfs_seamless','icon_seamless'];
+  const unit = useF ? 'fahrenheit' : 'celsius';
+  const fetches = models.map(m => fetch(
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&models=${m}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,pressure_msl,cloud_cover&hourly=temperature_2m,precipitation_probability,weather_code,uv_index&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_sum,precipitation_probability_max,uv_index_max&timezone=auto&forecast_days=7&temperature_unit=${unit}&wind_speed_unit=mph`
+  ).then(r => r.ok ? r.json() : null).catch(() => null));
+  const results = (await Promise.all(fetches)).filter(Boolean);
+  if (!results.length) return null;
+
+  const temps = results.map(r => r.current?.temperature_2m).filter(v => v != null);
+  const avg = temps.reduce((a,b)=>a+b,0)/temps.length;
+  const spread = Math.sqrt(temps.reduce((s,t)=>s+Math.pow(t-avg,2),0)/temps.length) || 0;
+  const primary = results.find(r => r.current) || results[0];
+
+  let air = null;
+  try {
+    const ares = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,pm2_5,pm10,ozone&timezone=auto`);
+    if (ares.ok) air = await ares.json();
+  } catch {}
+
+  return { results, avg, spread, primary, air, models: results.length };
+}
+
+function renderCurrent(data, name='') {
+  if (!data) { tempDisplay.textContent = '—'; return; }
+  const c = data.primary.current;
+  const conf = data.spread < 1.2 ? 'High' : data.spread < 2.5 ? 'Med' : 'Low';
+  tempDisplay.innerHTML = `${Math.round(data.avg)}${useF?'°F':'°C'}<span class="confidence">${conf}</span>`;
+  descDisplay.textContent = codes[c.weather_code] || '🌡️';
+  locationName.textContent = name || 'Current Location';
+  detailsDisplay.innerHTML = `
+    Feels ${Math.round(c.apparent_temperature)}° · Humidity ${Math.round(c.relative_humidity_2m)}% · Wind ${Math.round(c.wind_speed_10m)} mph<br>
+    Pressure ${Math.round(c.pressure_msl)} hPa · Cloud ${c.cloud_cover}% · ${data.models} models · ±${data.spread.toFixed(1)}°
+  `;
+}
+
+function renderTabs(data) {
+  const active = document.querySelector('.tab.active')?.dataset.tab || 'hourly';
+  if (!data) { tabContent.innerHTML = '<div style="color:#9aa0a6">No data</div>'; return; }
+
+  if (active === 'hourly') {
+    const h = data.primary.hourly;
+    let html = '<div class="scroll">';
+    const now = new Date();
+    let n = 0;
+    for (let i = 0; i < h.time.length && n < 24; i++) {
+      const t = new Date(h.time[i]);
+      if (t < now) continue;
+      const hour = t.getHours();
+      const timeLabel = n === 0 ? 'Now' : (hour === 0 ? '12a' : hour < 12 ? hour + 'a' : hour === 12 ? '12p' : (hour-12) + 'p');
+      const precip = h.precipitation_probability[i] || 0;
+      html += `<div class="hourly-card">
+        <div>${timeLabel}</div>
+        <div class="icon">${codes[h.weather_code[i]]||'🌡️'}</div>
+        <div><b>${Math.round(h.temperature_2m[i])}°</b></div>
+        <div style="color:#7dd3fc;font-size:11px">${precip}%</div>
+        <div class="precip-bar" style="width:${Math.min(precip,100)}%"></div>
+      </div>`;
+      n++;
+    }
+    tabContent.innerHTML = html + '</div>';
+  } else if (active === 'daily') {
+    const d = data.primary.daily;
+    let html = '<div class="daily-list">';
+    for (let i = 0; i < d.time.length; i++) {
+      const date = new Date(d.time[i]);
+      const dayName = i === 0 ? 'Today' : date.toLocaleDateString(undefined,{weekday:'short'});
+      const precip = d.precipitation_probability_max?.[i] || 0;
+      html += `<div class="daily-row">
+        <div style="min-width:70px;font-weight:500">${dayName}</div>
+        <div class="icon">${codes[d.weather_code[i]]||'🌡️'}</div>
+        <div><span style="font-weight:600">${Math.round(d.temperature_2m_max[i])}°</span> <span style="color:#9aa0a6">${Math.round(d.temperature_2m_min[i])}°</span></div>
+        <div style="color:#7dd3fc;min-width:36px;text-align:right">${precip > 0 ? precip + '%' : ''}</div>
+      </div>`;
+    }
+    tabContent.innerHTML = html + '</div>';
+  } else if (active === 'models') {
+    let html = '<div style="font-size:13px;color:#9aa0a6;margin-bottom:8px">Current temperature by model:</div>';
+    data.results.forEach((r,i) => {
+      const name = ['Best Match','ECMWF','GFS','ICON'][i] || 'Model';
+      html += `<div style="margin:6px 0;display:flex;justify-content:space-between"><span>${name}</span><b>${Math.round(r.current.temperature_2m)}°</b></div>`;
+    });
+    html += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid #333">Consensus: <b>${Math.round(data.avg)}°</b> (±${data.spread.toFixed(1)}°)</div>`;
+    tabContent.innerHTML = html;
+  } else if (active === 'air') {
+    if (!data.air?.current) { tabContent.innerHTML = 'Air quality unavailable'; return; }
+    const a = data.air.current;
+    tabContent.innerHTML = `
+      <div style="margin:6px 0">European AQI: <b>${a.european_aqi ?? '—'}</b></div>
+      <div style="margin:6px 0">PM2.5: ${a.pm2_5?.toFixed(1) ?? '—'} µg/m³</div>
+      <div style="margin:6px 0">PM10: ${a.pm10?.toFixed(1) ?? '—'} µg/m³</div>
+      <div style="margin:6px 0">Ozone: ${a.ozone?.toFixed(0) ?? '—'} µg/m³</div>
+    `;
+  }
+}
+
+async function updateLocation(lat, lon, name = '') {
+  currentLat = lat; currentLon = lon;
+  tempDisplay.textContent = '…';
+  weatherCache = await fetchMulti(lat, lon);
+  renderCurrent(weatherCache, name);
+  renderTabs(weatherCache);
+  if (marker) map.removeLayer(marker);
+  if (accuracyCircle) map.removeLayer(accuracyCircle);
+  if (pinToggle.checked) {
+    marker = L.marker([lat, lon], { pane: 'pinPane' }).addTo(map).bindPopup(name || 'Location');
+    accuracyCircle = L.circle([lat, lon], { radius: 200, color: '#4a90e2', fillOpacity: 0.1, pane: 'pinPane' }).addTo(map);
+    marker.bringToFront();
+  }
+  map.flyTo([lat, lon], 8, { duration: 1.2 });
+  setTimeout(() => { if (marker) marker.bringToFront(); }, 150);
+}
+
+pinToggle.onchange = () => {
+  if (!pinToggle.checked) {
+    if (marker) map.removeLayer(marker);
+    if (accuracyCircle) map.removeLayer(accuracyCircle);
+    marker = accuracyCircle = null;
+  } else if (currentLat && currentLon) {
+    updateLocation(currentLat, currentLon, locationName.textContent);
+  }
+};
+
+map.on('click', e => updateLocation(e.latlng.lat, e.latlng.lng, 'Clicked location'));
+
+tabs.forEach(t => t.onclick = () => {
+  tabs.forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  if (weatherCache) renderTabs(weatherCache);
+});
+
+document.getElementById('searchBtn').onclick = async () => {
+  const q = document.getElementById('cityInput').value.trim();
+  if (!q) return;
+  try {
+    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1`);
+    const data = await res.json();
+    if (data.results?.[0]) {
+      const p = data.results[0];
+      const fullName = `${p.name}, ${p.country}`;
+      if (!panelOpen) togglePanel();
+      await updateLocation(p.latitude, p.longitude, fullName);
+      searchRow.style.display = 'none';
+      document.getElementById('cityInput').value = '';
+    } else {
+      alert('Location not found. Try a different city name.');
+    }
+  } catch (err) {
+    alert('Search failed. Check your connection.');
+  }
+};
+document.getElementById('cityInput').onkeypress = e => { if (e.key === 'Enter') document.getElementById('searchBtn').click(); };
+
+function requestLocation() {
+  if (!navigator.geolocation) {
+    updateLocation(40.71, -74, 'New York (no geolocation support)');
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    p => updateLocation(p.coords.latitude, p.coords.longitude, 'My Location'),
+    err => {
+      console.warn('Location error:', err.message);
+      updateLocation(40.71, -74, 'New York (location denied)');
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  );
+}
+
+document.getElementById('locBtn').onclick = requestLocation;
+
+searchToggle.onclick = () => {
+  if (!panelOpen) togglePanel();
+  searchRow.style.display = searchRow.style.display === 'none' ? 'flex' : 'none';
+  if (searchRow.style.display === 'flex') document.getElementById('cityInput').focus();
+};
+
+forecastBtn.onclick = togglePanel;
+document.getElementById('forecastHeader').onclick = togglePanel;
+
+function togglePanel() {
+  panelOpen = !panelOpen;
+  forecastPanel.classList.toggle('open', panelOpen);
+  if (layersOpen) { layersOpen = false; layersPanel.classList.remove('open'); }
+}
+
+layersBtn.onclick = () => {
+  layersOpen = !layersOpen;
+  layersPanel.classList.toggle('open', layersOpen);
+  if (panelOpen) { panelOpen = false; forecastPanel.classList.remove('open'); }
+};
+
+unitBtn.onclick = () => {
+  useF = !useF;
+  localStorage.setItem('useF', useF);
+  unitBtn.textContent = useF ? '°F' : '°C';
+  updateLocation(currentLat, currentLon, locationName.textContent);
+};
+
+shareBtn.onclick = () => {
+  const url = `${window.location.origin}${window.location.pathname}?lat=${currentLat}&lon=${currentLon}&name=${encodeURIComponent(locationName.textContent)}`;
+  navigator.clipboard.writeText(url).then(() => {
+    shareToast.style.display = 'block';
+    setTimeout(() => shareToast.style.display = 'none', 2000);
+  }).catch(() => alert('Could not copy link'));
+};
+
+// Keyboard shortcuts
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+  else if (e.key.toLowerCase() === 'l') requestLocation();
+  else if (e.key.toLowerCase() === 'f') togglePanel();
+});
+
+let savedLocations = JSON.parse(localStorage.getItem('savedLocations') || '[]');
+
+function saveCurrentLocation() {
+  if (!currentLat || !currentLon) return;
+  const name = locationName.textContent || 'Saved Location';
+  const entry = { name, lat: currentLat, lon: currentLon };
+  if (!savedLocations.some(s => Math.abs(s.lat - currentLat) < 0.01 && Math.abs(s.lon - currentLon) < 0.01)) {
+    savedLocations.push(entry);
+    localStorage.setItem('savedLocations', JSON.stringify(savedLocations));
+    alert(`Saved: ${name}`);
+  } else {
+    alert('Already saved');
+  }
+  renderSavedList();
+}
+
+function renderSavedList() {
+  const list = document.getElementById('savedList');
+  if (!savedLocations.length) {
+    list.innerHTML = '<div style="color:#9aa0a6;font-size:13px;">No saved locations</div>';
+    return;
+  }
+  list.innerHTML = savedLocations.map((s, i) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:#252525;border-radius:8px;margin:4px 0;font-size:14px;">
+      <span style="cursor:pointer;" onclick="goToSaved(${i})">${s.name}</span>
+      <span style="cursor:pointer;color:#ff6b6b;" onclick="deleteSaved(${i})">✕</span>
+    </div>
+  `).join('');
+}
+
+function goToSaved(index) {
+  const s = savedLocations[index];
+  if (s) updateLocation(s.lat, s.lon, s.name);
+}
+
+function deleteSaved(index) {
+  savedLocations.splice(index, 1);
+  localStorage.setItem('savedLocations', JSON.stringify(savedLocations));
+  renderSavedList();
+}
+
+window.goToSaved = goToSaved;
+window.deleteSaved = deleteSaved;
+
+document.getElementById('saveBtn').onclick = saveCurrentLocation;
+document.getElementById('savedBtn').onclick = () => {
+  const list = document.getElementById('savedList');
+  list.style.display = list.style.display === 'none' ? 'block' : 'none';
+  if (list.style.display === 'block') renderSavedList();
+};
+
+// Auto-refresh every 10 minutes
+autoRefreshInterval = setInterval(() => {
+  if (currentLat && currentLon) updateLocation(currentLat, currentLon, locationName.textContent);
+}, 10 * 60 * 1000);
+
+// PWA service worker
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW failed', err));
+  });
+}
+
+// URL param support for shared links
+const params = new URLSearchParams(window.location.search);
+if (params.has('lat') && params.has('lon')) {
+  const lat = parseFloat(params.get('lat'));
+  const lon = parseFloat(params.get('lon'));
+  const name = params.get('name') || 'Shared Location';
+  updateLocation(lat, lon, name);
+} else {
+  loadRadar();
+  requestLocation();
+}
+</script>
+</body>
+</html>
